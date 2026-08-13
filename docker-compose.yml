@@ -1,0 +1,105 @@
+version: '3.8'
+
+services:
+  frontend:
+    build:
+      context: ./frontend
+    ports:
+      - "3000:3000"
+    restart: always
+    networks:
+      - ecom-network
+
+  order-service:
+    build:
+      context: ./backend/order-service
+    ports:
+      - "8000:8000"
+    environment:
+      - INVENTORY_URL=http://toxiproxy:8002/verify-stock
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: always
+    depends_on:
+      toxiproxy-init:
+        condition: service_completed_successfully
+    networks:
+      - ecom-network
+
+  inventory-service:
+    build:
+      context: ./backend/inventory-service
+    ports:
+      - "8001:8001"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8001/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: always
+    networks:
+      - ecom-network
+
+  toxiproxy:
+    image: shopify/toxiproxy:latest
+    ports:
+      - "8474:8474" # Toxiproxy API
+      - "8002:8002" # Proxy for inventory-service
+    networks:
+      - ecom-network
+
+  toxiproxy-init:
+    image: curlimages/curl:latest
+    command: >
+      sh -c "
+      curl --retry 10 --retry-delay 1 --retry-connrefused -s -X POST http://toxiproxy:8474/proxies -d '{\"name\": \"inventory_proxy\", \"listen\": \"0.0.0.0:8002\", \"upstream\": \"inventory-service:8001\"}'
+      "
+    depends_on:
+      - toxiproxy
+    networks:
+      - ecom-network
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "19090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+    restart: always
+    networks:
+      - ecom-network
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "13000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    volumes:
+      - ./grafana-datasources.yml:/etc/grafana/provisioning/datasources/datasources.yml
+    restart: always
+    depends_on:
+      - prometheus
+    networks:
+      - ecom-network
+
+  payment-service:
+    build:
+      context: ./backend/payment-service
+    ports:
+      - "8003:8003"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8003/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    restart: always
+    networks:
+      - ecom-network
+
+networks:
+  ecom-network:
+    driver: bridge
